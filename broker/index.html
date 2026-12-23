@@ -1,0 +1,71 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="robots" content="noindex,nofollow">
+<meta name="referrer" content="no-referrer">
+<title>studio</title>
+<style>
+:root{color-scheme:dark}*{box-sizing:border-box}
+body{margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;background:#16171a;color:#d9d9de;font:16px/1.5 system-ui,"Malgun Gothic",sans-serif;padding:16px}
+form{width:100%;max-width:320px;display:flex;flex-direction:column;gap:12px;background:#1f2024;border:1px solid #2c2d33;border-radius:12px;padding:24px}
+h1{margin:0;font-size:18px}
+input[type=password],button{padding:12px;border-radius:8px;font-size:16px;color:#fff;border:1px solid #3a3b42;background:#121316}
+button{background:#3d4250;cursor:pointer}button:disabled{opacity:.6}
+label{display:flex;gap:8px;align-items:center;font-size:14px;color:#a9a9b2}
+p{margin:0;min-height:1.5em;font-size:14px;color:#ffb4a8}
+</style>
+</head>
+<body>
+<form id="f">
+<h1>studio</h1>
+<input type="password" id="pw" autocomplete="current-password" placeholder="비밀번호" aria-label="비밀번호" required>
+<label><input type="checkbox" id="rm" checked> 이 기기 기억하기</label>
+<button id="go">열기</button>
+<p id="msg" role="status"></p>
+</form>
+<script>
+"use strict";
+// 비밀번호로 link.json(현재 터널 주소 + 로그인 표)을 풀고 그 주소로 넘어간다. 주소 끝에 ?lock을 붙이면 기억을 지운다.
+const K="studio-key",$=id=>document.getElementById(id);
+const bytes=b=>Uint8Array.from(atob(b),c=>c.charCodeAt(0));
+const AES={name:"AES-GCM",length:256};
+async function link(){
+  // API가 가장 새 주소를 준다. 요청 제한에 걸리면 페이지에 올라간 파일로 대신한다
+  try{
+    const r=await fetch("https://api.github.com/repos/oldhill-kr/studio-door/contents/broker/link.json",{headers:{Accept:"application/vnd.github.raw+json"},cache:"no-store"});
+    if(r.ok)return await r.json();
+  }catch(e){}
+  const r=await fetch("link.json?t="+Date.now(),{cache:"no-store"});
+  if(!r.ok)throw new Error("net");
+  return r.json();
+}
+async function open_(pw,saved){
+  $("go").disabled=true;$("msg").textContent="여는 중…";
+  let L;
+  try{L=await link();}catch(e){$("msg").textContent="주소를 받지 못했습니다. 인터넷 연결을 확인하세요";$("go").disabled=false;return;}
+  try{
+    let key;
+    if(saved)key=await crypto.subtle.importKey("raw",bytes(pw),AES,false,["decrypt"]);
+    else{
+      const base=await crypto.subtle.importKey("raw",new TextEncoder().encode(pw),"PBKDF2",false,["deriveKey"]);
+      key=await crypto.subtle.deriveKey({name:"PBKDF2",salt:bytes(L.s),iterations:L.i,hash:"SHA-256"},base,AES,true,["decrypt"]);
+    }
+    const raw=bytes(L.d);
+    const o=JSON.parse(new TextDecoder().decode(await crypto.subtle.decrypt({name:"AES-GCM",iv:raw.slice(0,12)},key,raw.slice(12))));
+    if(!saved&&$("rm").checked)localStorage.setItem(K,btoa(String.fromCharCode(...new Uint8Array(await crypto.subtle.exportKey("raw",key)))));   // 비밀번호 대신 풀이용 열쇠만
+    location.replace(o.url+"/m/enter#"+o.token);
+    $("msg").textContent="열리지 않으면 PC가 꺼져 있는지 확인하세요";
+  }catch(e){
+    if(saved)localStorage.removeItem(K);
+    $("pw").value="";$("msg").textContent=saved?"비밀번호가 바뀌었습니다. 다시 입력하세요":"비밀번호가 맞지 않습니다";
+  }
+  $("go").disabled=false;
+}
+$("f").onsubmit=e=>{e.preventDefault();open_($("pw").value.trim(),false);};
+if(location.search==="?lock"){localStorage.removeItem(K);$("msg").textContent="이 기기의 기억을 지웠습니다";}
+else if(localStorage.getItem(K))open_(localStorage.getItem(K),true);
+</script>
+</body>
+</html>
